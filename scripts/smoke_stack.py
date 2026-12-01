@@ -1,9 +1,3 @@
-"""Verify a running Compose stack, including normal and drift DB snapshots.
-
-Also checks Prometheus scraping and Grafana provisioning. Pass --check-alert to additionally
-wait (up to ~4 minutes) for the provisioned drift alert to reach the firing state.
-"""
-
 import argparse
 import base64
 import json
@@ -54,6 +48,13 @@ def check_observability():
         return rows and float(rows[0]["value"][1]) > 0
 
     wait_for(api_target_up, "Prometheus to scrape the API")
+
+    def alert_rules_loaded():
+        groups = get_json("http://localhost:9090/api/v1/rules")["data"]["groups"]
+        names = {rule["name"] for group in groups for rule in group["rules"]}
+        return {"ApiDown", "ApiHighServerErrorRate"} <= names
+
+    wait_for(alert_rules_loaded, "Prometheus to load the API alert rules")
     wait_for(counted_requests, "api_requests_total in Prometheus")
     auth = ("admin", os.environ.get("GRAFANA_ADMIN_PASSWORD", "cardquery-local-demo"))
     wait_for(lambda: get_json("http://localhost:3000/api/health").get("database") == "ok", "Grafana")

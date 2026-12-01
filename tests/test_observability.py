@@ -173,6 +173,9 @@ def test_alert_and_dashboard_use_provisioned_datasource_uids():
 
     dash = json.loads((GRAFANA / "dashboards/cardquery-ops.json").read_text())
     for panel in dash["panels"]:
+        if "datasource" not in panel:  # e.g. the alert list panel reads Grafana's own alert state
+            assert panel["type"] == "alertlist"
+            continue
         assert panel["datasource"]["uid"] in uids
         assert all(t["datasource"]["uid"] in uids for t in panel["targets"])
 
@@ -197,6 +200,28 @@ def test_dashboard_shows_status_codes_and_scrape_target_health():
     assert "sum by (status)" in panels["Requests by status code"]["targets"][0]["expr"]
     assert 'up{job="cardquery-api"}' in panels["API scrape target"]["targets"][0]["expr"]
     assert len({p["id"] for p in dash["panels"]}) == len(dash["panels"])  # unique panel ids
+
+
+def test_grafana_alert_is_linked_to_the_drift_panel_so_state_changes_are_recorded():
+    rule = load_yaml(GRAFANA / "provisioning/alerting/alert-rules.yml")["groups"][0]["rules"][0]
+    dash = json.loads((GRAFANA / "dashboards/cardquery-ops.json").read_text())
+    panel = next(p for p in dash["panels"] if p["title"] == "Drift share over time")
+    assert rule["annotations"]["__dashboardUid__"] == dash["uid"]
+    assert rule["annotations"]["__panelId__"] == str(panel["id"])
+    assert any(a.get("builtIn") and a["enable"] for a in dash["annotations"]["list"])
+    assert any(p["type"] == "alertlist" for p in dash["panels"])
+    assert any("ALERTS{" in t.get("expr", "") for p in dash["panels"] for t in p.get("targets", []))
+
+
+def test_prometheus_loads_alert_rules_for_outage_and_5xx():
+    config = load_yaml(ROOT / "api/prometheus.yml")
+    assert config["rule_files"] == ["/etc/prometheus/alerts.yml"]
+    rules = {r["alert"]: r for g in load_yaml(ROOT / "api/alerts.yml")["groups"] for r in g["rules"]}
+    assert set(rules) == {"ApiDown", "ApiHighServerErrorRate"}
+    assert 'up{job="cardquery-api"} == 0' in rules["ApiDown"]["expr"] and rules["ApiDown"]["for"] == "20s"
+    assert 'status=~"5.."' in rules["ApiHighServerErrorRate"]["expr"]
+    mounts = " ".join(COMPOSE["prometheus"]["volumes"])
+    assert "/etc/prometheus/alerts.yml" in mounts
 
 
 def test_prometheus_scrapes_the_api_metrics_endpoint():

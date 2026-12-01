@@ -12,7 +12,6 @@ COPY parser/ parser/
 COPY catalog/ catalog/
 COPY shared/ shared/
 COPY training/ training/
-COPY monitoring/__init__.py monitoring/metrics.py monitoring/
 COPY frontend/__init__.py frontend/fake_api.py frontend/fixtures.py frontend/
 COPY data/cards.csv data/cards.csv
 COPY artifacts/parser/model.joblib artifacts/parser/model.joblib

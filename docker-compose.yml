@@ -20,26 +20,14 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # MLflow server + startup training bootstrap in one container (training/serve.py).
+  # Healthy only once the pinned active-model manifest has been published.
   mlflow:
     image: cardquery-training:local
     build:
       context: .
       dockerfile: training/Dockerfile
-    command: ["mlflow", "server", "--backend-store-uri", "sqlite:////mlflow/mlflow.db", "--serve-artifacts", "--artifacts-destination", "/mlflow/artifacts", "--host", "0.0.0.0", "--port", "5000", "--allowed-hosts", "mlflow:5000,localhost:*,127.0.0.1:*"]
-    ports: ["127.0.0.1:5001:5000"]
-    volumes: ["mlflow_data:/mlflow"]
-    healthcheck:
-      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:5000/health', timeout=3)"]
-      interval: 5s
-      timeout: 5s
-      retries: 40
-    restart: unless-stopped
-
-  training:
-    image: cardquery-training:local
-    build:
-      context: .
-      dockerfile: training/Dockerfile
+    command: ["python", "-m", "training.serve"]
     environment:
       MLFLOW_TRACKING_URI: http://mlflow:5000
       CARDQUERY_PARSER_BACKEND: real
@@ -51,11 +39,15 @@ services:
       PREFECT_SERVER_EPHEMERAL_ENABLED: "true"
       PREFECT_SERVER_EPHEMERAL_STARTUP_TIMEOUT_SECONDS: "120"
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
-    volumes: ["active_model:/app/artifacts"]
-    command: ["python", "-m", "api.bootstrap"]
-    depends_on:
-      mlflow:
-        condition: service_healthy
+    ports: ["127.0.0.1:5001:5000"]
+    volumes: ["mlflow_data:/mlflow", "active_model:/app/artifacts"]
+    healthcheck:
+      test: [CMD, python, -c, "from pathlib import Path; from urllib.request import urlopen; urlopen('http://localhost:5000/health', timeout=3); assert Path('/app/artifacts/active_model.json').exists()"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 900s
+    restart: unless-stopped
 
   api:
     image: cardquery-api:local
@@ -69,22 +61,26 @@ services:
     volumes: ["active_model:/app/active:ro"]
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
-      training:
-        condition: service_completed_successfully
       mlflow:
         condition: service_healthy
     restart: unless-stopped
 
+  # Search page + initial simulator run in one container (frontend/entrypoint.py).
   frontend:
     image: cardquery-frontend:local
     build:
       context: .
       dockerfile: frontend/Dockerfile
     environment:
+      <<: *database
       API_BASE_URL: http://api:8000
+      GRAFANA_PUBLIC_URL: ${GRAFANA_PUBLIC_URL:-http://localhost:3000}
+      PROMETHEUS_PUBLIC_URL: ${PROMETHEUS_PUBLIC_URL:-http://localhost:9090}
     ports: ["127.0.0.1:5000:5000"]
     depends_on:
       api:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     restart: unless-stopped
 
@@ -103,22 +99,43 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "monitoring.drift", "--reference", "data/reference_simulator.jsonl", "--watch-seconds", "60"]
 
-  simulator:
-    image: cardquery-simulator:local
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile.simulator
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./api/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.6.0
     environment:
-      <<: *database
-      API_BASE_URL: http://api:8000
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-cardquery-local-demo}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Expanded inside api/grafana/provisioning/datasources/datasources.yml
+      POSTGRES_USER: ${POSTGRES_USER:-cardquery}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cardquery-local-demo}
+      POSTGRES_DB: ${POSTGRES_DB:-cardquery}
+    volumes:
+      - ./api/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./api/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
     depends_on:
-      api:
-        condition: service_healthy
+      prometheus:
+        condition: service_started
       postgres:
         condition: service_healthy
-    command: ["--mode", "normal", "--count", "100"]
+    restart: unless-stopped
 
 volumes:
   postgres_data:
   mlflow_data:
   active_model:
+  prometheus_data:
+  grafana_data:

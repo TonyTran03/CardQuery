@@ -11,13 +11,13 @@ from typing import Annotated, Callable
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from api.metrics import instrument_api
 from api.stubs import DEMO_CARDS, stub_instrument_api, stub_parse
 from api.query_interpreter import QueryInterpreter, normalize_search_query
 from catalog.cards import load_cards
 from parser import load_parser, parse_query
 from parser.contracts import InvalidQueryError, validate_filters
 from search.search import CardSearchIndex
-from monitoring.metrics import instrument_api
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)

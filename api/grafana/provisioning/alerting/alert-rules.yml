@@ -19,6 +19,10 @@ groups:
           severity: warning
           service: cardquery
         annotations:
+          # Links the rule to the "Drift share over time" panel: Normal/Pending/Firing
+          # transitions then appear there as annotations (and in the rule's History tab).
+          __dashboardUid__: cardquery-ops
+          __panelId__: "5"
           summary: Query-text drift share is at or above 0.5.
           description: >-
             The latest Evidently run in drift_runs reports drift_share >= 0.5

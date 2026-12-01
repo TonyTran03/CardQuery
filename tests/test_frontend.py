@@ -239,7 +239,8 @@ def test_bad_offset_falls_back_to_zero(page):
 
 
 def test_nav_bar_links_to_grafana_and_prometheus(page):
-    status, body = page()
+    get, calls = page
+    status, body = get()
     body = html.unescape(body)
     assert status == 200 and 'class="topnav"' in body
     assert 'href="http://localhost:3000/d/cardquery-ops"' in body
@@ -248,14 +249,16 @@ def test_nav_bar_links_to_grafana_and_prometheus(page):
 
 
 def test_nav_bar_is_on_result_pages_too(page):
-    _, body = page(GOLDEN_QUERY)
+    get, calls = page
+    _, body = get(GOLDEN_QUERY)
     assert "Grafana dashboard" in body and "Prometheus metrics" in body
 
 
 def test_nav_links_follow_the_public_url_settings(page, monkeypatch):
     monkeypatch.setenv("GRAFANA_PUBLIC_URL", "https://grafana.example.test")
     monkeypatch.setenv("PROMETHEUS_PUBLIC_URL", "")
-    _, body = page()
+    get, calls = page
+    _, body = get()
     assert 'href="https://grafana.example.test/d/cardquery-ops"' in body
     assert "Prometheus metrics" not in body
 

@@ -238,6 +238,31 @@ def test_bad_offset_falls_back_to_zero(page):
     assert [c["json"]["offset"] for c in calls] == [0, 0]
 
 
+def test_nav_bar_links_to_grafana_and_prometheus(page):
+    get, calls = page
+    status, body = get()
+    body = html.unescape(body)
+    assert status == 200 and 'class="topnav"' in body
+    assert 'href="http://localhost:3000/d/cardquery-ops"' in body
+    assert 'href="http://localhost:9090/graph?g0.expr=' in body
+    assert body.count('target="_blank" rel="noopener"') == 2
+
+
+def test_nav_bar_is_on_result_pages_too(page):
+    get, calls = page
+    _, body = get(GOLDEN_QUERY)
+    assert "Grafana dashboard" in body and "Prometheus metrics" in body
+
+
+def test_nav_links_follow_the_public_url_settings(page, monkeypatch):
+    monkeypatch.setenv("GRAFANA_PUBLIC_URL", "https://grafana.example.test")
+    monkeypatch.setenv("PROMETHEUS_PUBLIC_URL", "")
+    get, calls = page
+    _, body = get()
+    assert 'href="https://grafana.example.test/d/cardquery-ops"' in body
+    assert "Prometheus metrics" not in body
+
+
 def test_health_and_static_assets():
     test_client = create_app().test_client()
     assert test_client.get("/health").get_json() == {"status": "ok"}

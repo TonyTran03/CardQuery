@@ -62,10 +62,14 @@ jobs:
       - run: docker compose config --quiet
       - run: docker compose up -d --build
         timeout-minutes: 25
-      - name: Wait for initial simulator
+      - name: Wait for the initial simulator run (inside the frontend container)
         run: |
-          simulator_id=$(docker compose ps -aq simulator)
-          test "$(docker wait "$simulator_id")" = "0"
+          for attempt in $(seq 1 60); do
+            count=$(docker compose exec -T postgres psql -U cardquery -d cardquery -tAc "SELECT count(*) FROM prediction_logs" 2>/dev/null || echo 0)
+            if [ "${count:-0}" -ge 100 ]; then echo "stored $count simulator logs"; exit 0; fi
+            sleep 5
+          done
+          echo "initial simulator run did not store 100 logs"; exit 1
       - run: python scripts/smoke_stack.py
       - if: always()
         run: docker compose logs --no-color

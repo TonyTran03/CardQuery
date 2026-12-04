@@ -1,0 +1,23 @@
+# Prometheus alert rules (Part 7). They put alert data in Prometheus itself: the Alerts page
+# (http://localhost:9090/alerts) and the ALERTS / ALERTS_FOR_STATE series. The drift alert lives
+# in Grafana (api/grafana/provisioning/alerting); these two cover the API.
+groups:
+  - name: cardquery-api
+    rules:
+      # Fires during `python scripts/demo.py outage` (the API is stopped).
+      - alert: ApiDown
+        expr: up{job="cardquery-api"} == 0
+        for: 20s
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape the CardQuery API.
+
+      # Fires during `python scripts/demo.py model-down` (the API answers 503 model_unavailable).
+      - alert: ApiHighServerErrorRate
+        expr: sum(rate(api_requests_total{status=~"5.."}[1m])) > 0.2
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 0.2 server errors per second (5xx) for 30 seconds.

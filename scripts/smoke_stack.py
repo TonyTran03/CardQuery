@@ -1,7 +1,9 @@
-"""Verify a running Compose stack, including normal and drift DB snapshots."""
-
+import argparse
+import base64
 import json
+import os
 import subprocess
+import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -12,7 +14,71 @@ def compose(*args):
     subprocess.run(["docker", "compose", *args], check=True)
 
 
-def main():
+def get_json(url, auth=None):
+    request = Request(url)
+    if auth:
+        token = base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode()
+        request.add_header("Authorization", f"Basic {token}")
+    with urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
+def wait_for(check, what, timeout=120, interval=5):
+    deadline, last = time.monotonic() + timeout, None
+    while time.monotonic() < deadline:
+        try:
+            value = check()
+            if value:
+                return value
+        except Exception as error:  # service still starting
+            last = error
+        time.sleep(interval)
+    raise AssertionError(f"Timed out waiting for {what}: {last}")
+
+
+def check_observability():
+    """Prometheus scrapes the API; Grafana has the provisioned dashboard and alert rule."""
+    def api_target_up():
+        targets = get_json("http://localhost:9090/api/v1/targets")["data"]["activeTargets"]
+        return any(t["labels"]["job"] == "cardquery-api" and t["health"] == "up" for t in targets)
+
+    def counted_requests():
+        result = get_json("http://localhost:9090/api/v1/query?" + urlencode({"query": "sum(api_requests_total)"}))
+        rows = result["data"]["result"]
+        return rows and float(rows[0]["value"][1]) > 0
+
+    wait_for(api_target_up, "Prometheus to scrape the API")
+
+    def alert_rules_loaded():
+        groups = get_json("http://localhost:9090/api/v1/rules")["data"]["groups"]
+        names = {rule["name"] for group in groups for rule in group["rules"]}
+        return {"ApiDown", "ApiHighServerErrorRate"} <= names
+
+    wait_for(alert_rules_loaded, "Prometheus to load the API alert rules")
+    wait_for(counted_requests, "api_requests_total in Prometheus")
+    auth = ("admin", os.environ.get("GRAFANA_ADMIN_PASSWORD", "cardquery-local-demo"))
+    wait_for(lambda: get_json("http://localhost:3000/api/health").get("database") == "ok", "Grafana")
+    dashboards = get_json("http://localhost:3000/api/search?" + urlencode({"query": "CardQuery"}), auth)
+    assert any(d["uid"] == "cardquery-ops" for d in dashboards), dashboards
+    rules = get_json("http://localhost:3000/api/v1/provisioning/alert-rules", auth)
+    assert any(r["uid"] == "cardquery-drift-share-high" for r in rules), rules
+    print("Observability: Prometheus target up, Grafana dashboard and drift alert rule provisioned.")
+
+
+def wait_for_firing_alert():
+    """Requires drift data (run after the drift loop); the rule needs 60 s pending."""
+    auth = ("admin", os.environ.get("GRAFANA_ADMIN_PASSWORD", "cardquery-local-demo"))
+
+    def firing():
+        groups = get_json("http://localhost:3000/api/prometheus/grafana/api/v1/rules", auth)["data"]["groups"]
+        return any(rule.get("state") == "firing" and "drift" in rule.get("name", "").lower()
+                   for group in groups for rule in group["rules"])
+
+    wait_for(firing, "the drift alert to fire", timeout=240, interval=10)
+    print("Grafana drift alert is firing.")
+
+
+def main(check_alert=False):
     query = "fire charizards with at least 150 hp"
     with urlopen("http://localhost:8000/ready", timeout=10) as response:
         assert response.status == 200
@@ -49,7 +115,8 @@ def main():
     assert matched / len(cases) >= 0.9, f"Natural-language regression: {matched}/{len(cases)}"
     print(f"Natural-language regression: {matched}/{len(cases)}")
     for mode in ("normal", "drift"):
-        compose("run", "--rm", "--no-deps", "simulator", "--mode", mode, "--count", "100")
+        compose("exec", "-T", "frontend", "python", "-m", "monitoring.simulator",
+                "--mode", mode, "--count", "100")
         compose("run", "--rm", "--no-deps", "drift-worker", "python", "-m", "monitoring.drift",
                 "--reference", "data/reference_simulator.jsonl", "--once")
         check = f'''
@@ -64,8 +131,13 @@ with _connect(os.environ['DATABASE_URL']) as conn:
     print('Verified {mode}:', row[0], row[1])
 '''
         compose("exec", "-T", "drift-worker", "python", "-c", check)
-    print("Stack smoke test passed: registry, API, frontend, PostgreSQL, Evidently, and drift.")
+    check_observability()
+    if check_alert:
+        wait_for_firing_alert()
+    print("Stack smoke test passed: registry, API, frontend, PostgreSQL, Evidently, drift, Prometheus, Grafana.")
 
 
 if __name__ == "__main__":
-    main()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--check-alert", action="store_true", help="also wait for the Grafana drift alert to fire")
+    main(check_alert=cli.parse_args().check_alert)

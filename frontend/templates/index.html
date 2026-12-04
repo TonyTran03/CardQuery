@@ -8,6 +8,17 @@
 </head>
 <body>
   <main class="page">
+    <nav class="topnav" aria-label="Site">
+      <a href="{{ url_for('index') }}" aria-current="page">Search</a>
+      {% if monitoring_links %}
+      <ul class="topnav-links">
+        {% for link in monitoring_links %}
+        <li><a class="external" href="{{ link.href }}" target="_blank" rel="noopener">{{ link.label }}</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </nav>
+
     <header class="masthead">
       <h1>CardQuery</h1>
       <p class="tagline">Find Pokémon cards by describing them in plain language.</p>

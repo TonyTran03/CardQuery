@@ -12,6 +12,7 @@ from flask import Flask, render_template, request
 
 from frontend import client
 from frontend.client import PAGE_SIZE, SearchError
+from frontend.links import monitoring_links
 
 
 def describe_filters(filters: dict) -> str:
@@ -69,6 +70,10 @@ def _parse_offset(raw: str | None) -> int:
 
 def create_app() -> Flask:
     app = Flask(__name__)
+
+    @app.context_processor
+    def inject_monitoring_links():
+        return {"monitoring_links": monitoring_links()}
 
     @app.get("/")
     def index():

@@ -1,0 +1,44 @@
+name: cardquery-observability-demo
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: observability_demo/Dockerfile
+    ports: ["127.0.0.1:8000:8000"]
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: cardquery
+      POSTGRES_PASSWORD: cardquery-local-demo
+      POSTGRES_DB: cardquery
+    volumes:
+      - ../monitoring/sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./seed_normal.sql:/docker-entrypoint-initdb.d/02-seed-normal.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U cardquery -d cardquery']
+      interval: 5s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes: ["../api/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: cardquery-local-demo
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      POSTGRES_USER: cardquery
+      POSTGRES_PASSWORD: cardquery-local-demo
+      POSTGRES_DB: cardquery
+    volumes:
+      - ../api/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../api/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      postgres:
+        condition: service_healthy

@@ -1,0 +1,4 @@
+services:
+  api:
+    environment:
+      CARDQUERY_ACTIVE_MODEL_PATH: /app/active/missing_manifest.json

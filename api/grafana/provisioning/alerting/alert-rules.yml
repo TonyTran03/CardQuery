@@ -1,0 +1,75 @@
+apiVersion: 1
+
+# Drift alert (Part 7): fire when the latest drift_runs.drift_share >= 0.5
+# for 60 seconds, evaluated every 30 seconds.
+groups:
+  - orgId: 1
+    name: cardquery-drift
+    folder: CardQuery Alerts
+    interval: 30s
+    rules:
+      - uid: cardquery-drift-share-high
+        title: Data drift detected (drift_share >= 0.5)
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          severity: warning
+          service: cardquery
+        annotations:
+          # Links the rule to the "Drift share over time" panel: Normal/Pending/Firing
+          # transitions then appear there as annotations (and in the rule's History tab).
+          __dashboardUid__: cardquery-ops
+          __panelId__: "5"
+          summary: Query-text drift share is at or above 0.5.
+          description: >-
+            The latest Evidently run in drift_runs reports drift_share >= 0.5
+            (at least half of query_length / token_count drifted). Check the
+            "CardQuery operations" dashboard and compare exact_match and
+            label_coverage before deciding to retrain.
+        data:
+          # A: newest drift run from PostgreSQL (written by the Part 6 worker).
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: cardquery-postgres
+            model:
+              refId: A
+              datasource:
+                type: grafana-postgresql-datasource
+                uid: cardquery-postgres
+              editorMode: code
+              format: time_series
+              rawQuery: true
+              rawSql: >-
+                SELECT window_end AS time, drift_share AS value
+                FROM drift_runs
+                ORDER BY window_end DESC
+                LIMIT 1
+          # B: collapse to a single number.
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          # C: the alert condition. Grafana's threshold expression has no ">=",
+          # so a math expression is used; it yields 1 (firing) or 0.
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: math
+              expression: $B >= 0.5

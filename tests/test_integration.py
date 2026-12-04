@@ -10,9 +10,9 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from api.main import create_app, create_local_app
+from api.metrics import instrument_api
 from api.model_loader import load_registered_parser
 from frontend.app import create_app as create_frontend
-from monitoring.metrics import instrument_api
 from monitoring.simulator import simulate
 from shared.fixtures import DEMO_CARDS, GOLDEN_FILTERS, GOLDEN_QUERY
 

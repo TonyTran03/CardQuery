@@ -1,0 +1,28 @@
+apiVersion: 1
+
+datasources:
+  - name: CardQuery Prometheus
+    uid: cardquery-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+
+  # Credentials come from the environment (see compose.fragment.yml / .env.example).
+  - name: CardQuery PostgreSQL
+    uid: cardquery-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: ${POSTGRES_USER}
+    editable: false
+    jsonData:
+      database: ${POSTGRES_DB}
+      sslmode: disable
+      postgresVersion: 1600
+      maxOpenConns: 5
+    secureJsonData:
+      password: ${POSTGRES_PASSWORD}

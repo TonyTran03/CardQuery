@@ -1,41 +1,45 @@
 flowchart TB
-    User["User in browser"] --> Web
-    subgraph Frontend["frontend container"]
-        Web["Flask search interface"]
-        Sim["Normal and drift traffic simulator"]
+    subgraph ingestion["Data ingestion and preparation"]
+        source["Pokémon TCG API"] -->|"Raw card records"| ingest["Normalize and validate records"]
+        ingest --> catalog[("Cleaned card catalog CSV")]
+        catalog -->|"Names and rarities for query generation"| examples[("Synthetic queries with labeled filters")]
     end
-    subgraph Training["mlflow container"]
-        Train["Prefect training workflow"] --> Registry["MLflow tracking and model registry"]
+
+    subgraph training["Training and model management (MLflow container)"]
+        encoder["Frozen MiniLM encoder"] --> train["Prefect: split data, train and select the parser"]
+        train -->|"Parameters, metrics and artifacts"| tracking["MLflow Tracking"]
+        train -->|"Register the selected pyfunc model"| registry["MLflow Model Registry"]
+        registry -->|"Bootstrap records the version"| manifest[("Shared active_model.json")]
     end
-    Examples["Labeled queries and frozen MiniLM encoder"] --> Train
-    Registry --> Manifest["Pinned model manifest in shared volume"]
-    subgraph Serving["api container"]
-        API["FastAPI search and parser"]
-        Metrics["HTTP metrics endpoint"]
-        API --> Metrics
+    examples -->|"Labeled query CSV"| train
+
+    subgraph serving["Frontend and model serving"]
+        browser["User in browser"] -->|"Submit a plain-language query"| web["Flask frontend"]
+        web -->|"POST /search"| api["FastAPI search endpoint"]
+        api -->|"Normalized query"| model["Loaded parser: MiniLM, TF-IDF, classifiers and rules"]
+        model -->|"Predicted filters"| search["Validate filters and search the card index"]
+        search -->|"Filters, cards and count as JSON"| web
+        web -->|"Render search results"| browser
     end
-    Manifest --> API
-    Registry -->|Load registered model| API
-    Catalog["Cleaned card catalog CSV"] --> API
-    Web -->|Search requests| API
-    API -->|Filters and matching cards| Web
-    Sim -->|Unseen labeled queries| API
-    API -->|Predictions| Sim
-    subgraph Storage["postgres container"]
-        Logs["prediction_logs"]
-        Results["drift_runs and Evidently reports"]
+    manifest -->|"Pin model version at startup"| model
+    registry -->|"Load model artifact at startup"| model
+    catalog -->|"Load card index at startup"| search
+
+    subgraph monitoring["Monitoring and evaluation"]
+        simulator["Normal and drift traffic simulator"]
+        logs[("PostgreSQL: prediction_logs")]
+        reference[("Frozen normal-traffic reference")]
+        worker["Evidently drift and performance worker"]
+        reports[("PostgreSQL: drift_runs")]
+        prometheus["Prometheus"]
+        grafana["Grafana dashboards and drift alert"]
+
+        simulator -->|"Save predictions and expected filters"| logs
+        logs -->|"Labeled prediction windows"| worker
+        reference -->|"Reference distribution"| worker
+        worker -->|"Store drift and performance reports"| reports
+        reports -->|"Evaluation metrics"| grafana
+        prometheus -->|"Request rate, errors and latency"| grafana
     end
-    Sim -->|Predictions and expected filters| Logs
-    subgraph Monitoring["drift-worker container"]
-        Worker["Evidently drift and performance evaluation"]
-    end
-    Logs --> Worker
-    Ref["Frozen normal traffic reference"] --> Worker
-    Worker --> Results
-    subgraph Operations["Monitoring services"]
-        Prom["prometheus container"]
-        Graf["grafana container: dashboards and drift alert"]
-    end
-    Metrics -->|Scraped every 15 seconds| Prom
-    Prom -->|HTTP metrics| Graf
-    Results -->|Drift and model performance| Graf
+    simulator <-->|"POST /search and predicted filters"| api
+    api -->|"Expose metrics for scraping at /metrics"| prometheus

@@ -66,51 +66,7 @@ A valid request can return no results. For example, `pikachu with at least 1000 
 
 The application runs as seven Docker Compose services. The `mlflow` container also runs training, and the `frontend` container also runs the traffic simulator.
 
-```mermaid
-flowchart TB
-    User["User in browser"] --> Web
-    subgraph Frontend["frontend container"]
-        Web["Flask search interface"]
-        Sim["Normal and drift traffic simulator"]
-    end
-    subgraph Training["mlflow container"]
-        Train["Prefect training workflow"] --> Registry["MLflow tracking and model registry"]
-    end
-    Examples["Labeled queries and frozen MiniLM encoder"] --> Train
-    Registry --> Manifest["Pinned model manifest in shared volume"]
-    subgraph Serving["api container"]
-        API["FastAPI search and parser"]
-        Metrics["HTTP metrics endpoint"]
-        API --> Metrics
-    end
-    Manifest --> API
-    Registry -->|Load registered model| API
-    Catalog["Cleaned card catalog CSV"] --> API
-    Web -->|Search requests| API
-    API -->|Filters and matching cards| Web
-    Sim -->|Unseen labeled queries| API
-    API -->|Predictions| Sim
-    subgraph Storage["postgres container"]
-        Logs["prediction_logs"]
-        Results["drift_runs and Evidently reports"]
-    end
-    Sim -->|Predictions and expected filters| Logs
-    subgraph Monitoring["drift-worker container"]
-        Worker["Evidently drift and performance evaluation"]
-    end
-    Logs --> Worker
-    Ref["Frozen normal traffic reference"] --> Worker
-    Worker --> Results
-    subgraph Operations["Monitoring services"]
-        Prom["prometheus container"]
-        Graf["grafana container: dashboards and drift alert"]
-    end
-    Metrics -->|Scraped every 15 seconds| Prom
-    Prom -->|HTTP metrics| Graf
-    Results -->|Drift and model performance| Graf
-```
-
-Diagram source: [docs/architecture.mmd](docs/architecture.mmd).
+[View the architecture diagram](docs/architecture.md) or [open the Mermaid source](docs/architecture.mmd).
 
 | Component | What it does |
 | --- | --- |

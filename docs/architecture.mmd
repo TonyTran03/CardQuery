@@ -1,49 +1,41 @@
-flowchart LR
-    Browser["Browser"] --> Frontend
-
-    subgraph C_mlflow ["container: mlflow (one image)"]
-        Training["Prefect training bootstrap"] --> Registry["MLflow runs and model registry"]
-        Labels["Labeled training queries"] --> Training
-        Encoder["Pinned pretrained MiniLM encoder"] --> Training
+flowchart TB
+    User["User in browser"] --> Web
+    subgraph Frontend["frontend container"]
+        Web["Flask search interface"]
+        Sim["Normal and drift traffic simulator"]
     end
-
-    subgraph C_api ["container: api"]
-        API["FastAPI model API + /metrics"]
-        Catalog["Card catalog CSV"] --> API
+    subgraph Training["mlflow container"]
+        Train["Prefect training workflow"] --> Registry["MLflow tracking and model registry"]
     end
-
-    subgraph C_frontend ["container: frontend (one image)"]
-        Frontend["Flask search page"]
-        Simulator["Traffic simulator (initial run + on demand)"]
-        Unseen["Unseen normal and drift labels"] --> Simulator
+    Examples["Labeled queries and frozen MiniLM encoder"] --> Train
+    Registry --> Manifest["Pinned model manifest in shared volume"]
+    subgraph Serving["api container"]
+        API["FastAPI search and parser"]
+        Metrics["HTTP metrics endpoint"]
+        API --> Metrics
     end
-
-    subgraph C_drift ["container: drift-worker (Evidently 0.4 runtime)"]
-        Worker["Evidently evaluation worker"]
-        Reference["Frozen normal reference"] --> Worker
-    end
-
-    subgraph C_postgres ["container: postgres"]
-        Logs["prediction_logs"]
-        Results["drift_runs and reports"]
-    end
-
-    subgraph C_prom ["container: prometheus"]
-        Prometheus["Prometheus"]
-    end
-
-    subgraph C_grafana ["container: grafana"]
-        Grafana["Dashboard and drift alert"]
-    end
-
-    Registry --> Manifest["Pinned active_model.json (shared volume)"]
     Manifest --> API
-    Registry -->|load pinned version| API
-    Frontend -->|HTTP search| API
-    Simulator -->|HTTP search| API
-    Simulator -->|Predictions and known labels| Logs
+    Registry -->|Load registered model| API
+    Catalog["Cleaned card catalog CSV"] --> API
+    Web -->|Search requests| API
+    API -->|Filters and matching cards| Web
+    Sim -->|Unseen labeled queries| API
+    API -->|Predictions| Sim
+    subgraph Storage["postgres container"]
+        Logs["prediction_logs"]
+        Results["drift_runs and Evidently reports"]
+    end
+    Sim -->|Predictions and expected filters| Logs
+    subgraph Monitoring["drift-worker container"]
+        Worker["Evidently drift and performance evaluation"]
+    end
     Logs --> Worker
+    Ref["Frozen normal traffic reference"] --> Worker
     Worker --> Results
-    Prometheus -->|scrape /metrics| API
-    Prometheus --> Grafana
-    Results --> Grafana
+    subgraph Operations["Monitoring services"]
+        Prom["prometheus container"]
+        Graf["grafana container: dashboards and drift alert"]
+    end
+    Metrics -->|Scraped every 15 seconds| Prom
+    Prom -->|HTTP metrics| Graf
+    Results -->|Drift and model performance| Graf
